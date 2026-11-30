@@ -10,44 +10,26 @@ jobs:
     
     - name: Install Npcap SDK
       run: |
-        # Download and install Npcap SDK
         $url = "https://npcap.com/dist/npcap-sdk-1.13.zip"
-        $output = "npcap-sdk.zip"
-        
+        $zip = "$env:RUNNER_TEMP\npcap-sdk.zip"
+        $sdk = "$env:RUNNER_TEMP\npcap-sdk"
+
         for ($i = 1; $i -le 3; $i++) {
           try {
-            Invoke-WebRequest -Uri $url -OutFile $output -TimeoutSec 30
+            Invoke-WebRequest -Uri $url -OutFile $zip -TimeoutSec 30
             break
           } catch {
             if ($i -eq 3) { throw }
             Start-Sleep 5
           }
         }
-        
-        Expand-Archive -Path $output -DestinationPath "npcap-sdk" -Force
-        
-        $vcToolsPath = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\" | Sort-Object Name -Descending | Select-Object -First 1).FullName
-        $libPath = "$vcToolsPath\lib\x64"
-        
-        if (Test-Path "npcap-sdk\Lib\x64") {
-          Copy-Item "npcap-sdk\Lib\x64\wpcap.lib" $libPath -Force -ErrorAction SilentlyContinue
-          Copy-Item "npcap-sdk\Lib\x64\Packet.lib" $libPath -Force -ErrorAction SilentlyContinue
-        }
-        
-        $altPaths = @(
-          "C:\Program Files (x86)\Windows Kits\10\Lib\*\um\x64",
-          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\*\lib\x64"
-        )
-        
-        foreach ($path in $altPaths) {
-          $resolvedPaths = Get-ChildItem $path -ErrorAction SilentlyContinue
-          foreach ($resolvedPath in $resolvedPaths) {
-            if (Test-Path $resolvedPath) {
-              Copy-Item "npcap-sdk\Lib\x64\*.lib" $resolvedPath -Force -ErrorAction SilentlyContinue
-            }
-          }
-        }
-      shell: powershell
+
+        Expand-Archive -Path $zip -DestinationPath $sdk -Force
+        if (-not (Test-Path "$sdk\Lib\x64\wpcap.lib")) { throw "wpcap.lib not found in Npcap SDK" }
+
+        # The pcap crate's build script adds LIBPCAP_LIBDIR to the linker search path.
+        Add-Content -Path $env:GITHUB_ENV -Value "LIBPCAP_LIBDIR=$sdk\Lib\x64"
+      shell: pwsh
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -66,9 +48,6 @@ jobs:
     - name: Build
       # Only the libpcap sniffer builds on Windows; the eBPF/XDP crates are Linux-only.
       run: cargo build -p rsniffer-pcap --target x86_64-pc-windows-msvc --release
-      env:
-        # Additional environment variables to help find the libraries
-        RUSTFLAGS: "-L C:/npcap-sdk/Lib/x64"
         
     - name: Upload executable
       uses: actions/upload-artifact@v4
