@@ -48,23 +48,39 @@ flowchart LR
 ### Run
 
 ```bash
-cargo run --release -p rsniffer-xdp --config 'target."cfg(all())".runner="sudo -E"' -- --iface eth0
+cargo run --release -p rsniffer-xdp --config 'target."cfg(all())".runner="sudo -E"' -- --iface wlp4s0
 ```
 
 Filters (all optional): `--src-ip`, `--dst-ip`, `--src-port`, `--dst-port`, `--protocol tcp|udp|icmp`, `--min-size`, `--max-size`.
 
 If attaching fails, the error suggests switching to `XdpFlags::SKB_MODE` (generic XDP) for drivers without native XDP support. See [`ebpf/README.md`](ebpf/README.md) for cross-compiling.
 
-### Example output (illustrative)
+### Example output
+
+Captured on a Wi-Fi interface at the start of an HTTPS connection (`Timestamp` is `bpf_ktime_get_ns`, nanoseconds since boot):
 
 ```
-eBPF packet sniffer started on interface eth0
+eBPF packet sniffer started on interface wlp4s0
 === Packet 1 ===
-TCP: 192.168.43.190:43370 → 37.202.225.217:443
-Flags: [PSH, ACK]
+TCP: 203.0.113.47:443 → 192.168.1.23:45624
+Flags: [SYN, ACK]
+Service: HTTPS
+Size: 60 bytes
+Timestamp: 64107338154930
+
+=== Packet 2 ===
+TCP: 203.0.113.47:443 → 192.168.1.23:45624
+Flags: [ACK]
 Service: HTTPS
 Size: 52 bytes
-Timestamp: 81234567890123
+Timestamp: 64107403756091
+
+=== Packet 3 ===
+TCP: 203.0.113.47:443 → 192.168.1.23:45624
+Flags: [ACK]
+Service: HTTPS
+Size: 1440 bytes
+Timestamp: 64107403763033
 ```
 
 ## libpcap sniffer
