@@ -1,10 +1,9 @@
 use crate::types::{IPInfo, Protocol, TransportInfo};
-use clap::Parser;
+use clap::Args;
 use core::fmt;
 use std::{error::Error, net::IpAddr};
 
-#[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[derive(Args, Debug)]
 pub struct FilterArgs {
     /// Source IP
     #[arg(short = 'i', long)]
@@ -22,7 +21,7 @@ pub struct FilterArgs {
     #[arg(short = 'p', long)]
     port_destination: Option<u16>,
 
-    /// Protocol Used for data transportation
+    /// Protocol Used for data transportation (tcp, udp, icmp, igmp, esp)
     #[arg(short = 'r', long)]
     protocol: Option<String>,
 
@@ -76,9 +75,11 @@ impl Filter {
         self.dst_port = Some(port);
         self
     }
-    pub fn protocol(mut self, pr: String) -> Self {
-        self.protocol = Some(Protocol::try_from(pr).unwrap());
-        self
+    pub fn protocol(mut self, pr: String) -> Result<Self, FilterError> {
+        let protocol =
+            Protocol::try_from(pr.clone()).map_err(|_| FilterError::InvalidProtocol(pr))?;
+        self.protocol = Some(protocol);
+        Ok(self)
     }
     pub fn packet_size_range(mut self, min: u16, max: u16) -> Result<Self, FilterError> {
         if min >= max {
@@ -180,7 +181,7 @@ impl TryFrom<FilterArgs> for Filter {
         }
 
         if let Some(protocol_str) = args.protocol {
-            filter = filter.protocol(protocol_str);
+            filter = filter.protocol(protocol_str)?;
         }
 
         if let Some(min_size) = args.min_pack_size {
@@ -236,6 +237,7 @@ impl std::fmt::Display for Filter {
 pub enum FilterError {
     InvalidIp(String),
     InvalidPortRange,
+    InvalidProtocol(String),
     IoError(String),
 }
 
@@ -250,8 +252,35 @@ impl fmt::Display for FilterError {
         match self {
             FilterError::InvalidIp(text) => write!(f, "Invalid IP: {}", text),
             FilterError::InvalidPortRange => write!(f, "Invalid Port Range"),
+            FilterError::InvalidProtocol(text) => write!(
+                f,
+                "Invalid protocol: {} (expected one of tcp, udp, icmp, igmp, esp)",
+                text
+            ),
             FilterError::IoError(text) => write!(f, "Io Error: {}", text),
         }
     }
 }
 impl Error for FilterError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocol_is_case_insensitive() {
+        assert!(Filter::new().protocol("TCP".to_string()).is_ok());
+        assert!(Filter::new().protocol("udp".to_string()).is_ok());
+    }
+
+    #[test]
+    fn unknown_protocol_is_an_error_not_a_panic() {
+        let err = Filter::new().protocol("http".to_string()).unwrap_err();
+        assert!(matches!(err, FilterError::InvalidProtocol(ref p) if p == "http"));
+    }
+
+    #[test]
+    fn empty_protocol_is_an_error() {
+        assert!(Filter::new().protocol(String::new()).is_err());
+    }
+}

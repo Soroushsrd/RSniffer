@@ -1,12 +1,12 @@
 [package]
-name = "rsniffer"
+name = "rsniffer-xdp"
 version = "0.1.0"
 edition.workspace = true
 
-license.workspace = true
+license = "MIT OR Apache-2.0"
 
 [dependencies]
-rsniffer-common = { path = "../rsniffer-common", features = ["user"] }
+rsniffer-common = { path = "../common", features = ["user"] }
 
 anyhow = { workspace = true, default-features = true }
 aya = { workspace = true }
@@ -38,8 +38,8 @@ aya-build = { workspace = true }
 # Finally note that *any* usage of `artifact = ...` in *any* Cargo.toml in the workspace breaks
 # workflows with stable cargo; stable cargo outright refuses to load manifests that use unstable
 # features.
-rsniffer-ebpf = { path = "../rsniffer-ebpf" }
+rsniffer-ebpf = { path = "../kernel" }
 
 [[bin]]
-name = "rsniffer"
+name = "rsniffer-xdp"
 path = "src/main.rs"

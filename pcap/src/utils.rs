@@ -3,23 +3,24 @@ use crate::{
     types::{EtherType, EthernetHeader, IPInfo, KnownPorts, Protocol, TransportInfo},
 };
 use std::{
-    fs,
-    io::{Error, Write},
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr},
-    path::PathBuf,
 };
 
-pub fn write_to_file(path: &str, content: &str) -> Result<(), Error> {
-    let path = PathBuf::from(format!("/home/rusty/temp/{}", path));
-
-    let mut file = fs::File::options().append(true).create(true).open(path)?;
-    file.write_all(content.as_bytes())
-}
-
-pub fn parse_and_display_packet(filter: &Filter, packet_num: usize, packet: &pcap::Packet) {
+/// Parses one captured frame, applies `filter`, and prints matching packets to stdout.
+/// When `output` is set, matching packets are also appended to it as text.
+///
+/// Malformed packets are reported on stderr and skipped; only a failure to write to
+/// `output` is returned as an error.
+pub fn parse_and_display_packet(
+    filter: &Filter,
+    packet_num: usize,
+    packet: &pcap::Packet,
+    output: Option<&mut dyn Write>,
+) -> io::Result<()> {
     if packet.data.len() < 14 {
         println!("Packet too short for Ethernet header");
-        return;
+        return Ok(());
     }
 
     // Parse Ethernet header (14 bytes)
@@ -27,49 +28,65 @@ pub fn parse_and_display_packet(filter: &Filter, packet_num: usize, packet: &pca
         Ok(header) => header,
         Err(e) => {
             eprintln!("Ethernet parsing error: {}", e);
-            return;
+            return Ok(());
         }
     };
 
-    if eth_header.ether_type == EtherType::Ipv4 && packet.data.len() >= 34 {
-        if let Err(e) = process_ip_packet(&filter, &packet.data[14..], eth_header, packet_num) {
-            eprintln!("IP processing error: {}", e);
-        }
+    if eth_header.ether_type != EtherType::Ipv4 || packet.data.len() < 34 {
+        return Ok(());
     }
+
+    let (ip_info, transport_info) = match process_ip_packet(filter, &packet.data[14..]) {
+        Ok(Some(parsed)) => parsed,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            eprintln!("IP processing error: {}", e);
+            return Ok(());
+        }
+    };
+
+    let banner = format!(
+        "\n=== Packet {} ===\nTotal Length: {} bytes\n",
+        packet_num,
+        packet.data.len()
+    );
+    print!("{banner}");
+    display_packet(&eth_header, &ip_info, &transport_info);
+
+    if let Some(out) = output {
+        out.write_all(banner.as_bytes())?;
+        write_packet(&eth_header, &ip_info, &transport_info, out)?;
+    }
+    Ok(())
 }
 
+/// Parses the IPv4 and transport headers. Returns `Ok(None)` when the packet is
+/// rejected by `filter`.
 fn process_ip_packet(
     filter: &Filter,
     data: &[u8],
-    eth_header: EthernetHeader,
-    packet_num: usize,
-) -> Result<(), String> {
+) -> Result<Option<(IPInfo, TransportInfo)>, String> {
     let ip_info = parse_ip_header(data)?;
 
     if !filter.matches_ip_level(&ip_info) {
-        return Ok(());
+        return Ok(None);
     }
 
     let transport_info = parse_transport_header(data, &ip_info)?;
 
     if !filter.matches_transport_level(&transport_info) {
-        return Ok(());
+        return Ok(None);
     }
-    //TODO: fix this
-    // println!("\n=== Packet {} ===", packet_num);
-    // println!("Timestamp: {:?}", packet.header.ts);
-    // println!("Total Length: {} bytes", packet.data.len());
 
-    display_packet(&eth_header, &ip_info, &transport_info, "test.txt");
-    Ok(())
+    Ok(Some((ip_info, transport_info)))
 }
 
 fn write_packet(
     eth_header: &EthernetHeader,
     ip_info: &IPInfo,
     transport_info: &TransportInfo,
-    path: &str,
-) {
+    out: &mut dyn Write,
+) -> io::Result<()> {
     let mut buff = String::with_capacity(400);
     buff.push_str("🔗 Ethernet:\n");
     buff.push_str(&format!(
@@ -147,16 +164,10 @@ fn write_packet(
         TransportInfo::Icmp => buff.push_str("ICP Protocol\n"),
         TransportInfo::Other => buff.push_str("Other Protocols\n"),
     }
-    write_to_file(path, &buff).unwrap()
+    out.write_all(buff.as_bytes())
 }
 
-fn display_packet(
-    eth_header: &EthernetHeader,
-    ip_info: &IPInfo,
-    transport_info: &TransportInfo,
-    path: &str,
-) {
-    write_packet(eth_header, ip_info, transport_info, path);
+fn display_packet(eth_header: &EthernetHeader, ip_info: &IPInfo, transport_info: &TransportInfo) {
     println!("🔗 Ethernet:");
     println!("   Destination MAC: {}", format_mac(&eth_header.dst_mac));
     println!("   Source MAC:      {}", format_mac(&eth_header.src_mac));
@@ -340,4 +351,88 @@ fn parse_ehternet_header(data: &[u8]) -> Result<EthernetHeader, String> {
         src_mac: [data[6], data[7], data[8], data[9], data[10], data[11]],
         ether_type: EtherType::try_from(&data[12..14])?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::EtherType;
+
+    /// IPv4 (no options) + TCP (no options): 10.0.0.1:443 -> 10.0.0.2:51000, SYN|ACK.
+    fn ipv4_tcp_packet() -> Vec<u8> {
+        let mut p = vec![
+            0x45, 0x00, 0x00, 0x28, // version/IHL, DSCP, total length = 40
+            0x00, 0x00, 0x00, 0x00, // id, flags/fragment
+            0x40, 0x06, 0x00, 0x00, // TTL, protocol = TCP, checksum
+            10, 0, 0, 1, // src
+            10, 0, 0, 2, // dst
+        ];
+        p.extend_from_slice(&[
+            0x01, 0xBB, 0xC7, 0x38, // ports 443 -> 51000
+            0, 0, 0, 1, // seq
+            0, 0, 0, 2, // ack
+            0x50, 0x12, 0x10, 0x00, // data offset = 5, flags = SYN|ACK, window
+            0, 0, 0, 0, // checksum, urgent pointer
+        ]);
+        p
+    }
+
+    #[test]
+    fn matching_packet_is_parsed_and_written() {
+        let filter = Filter::new()
+            .protocol("tcp".to_string())
+            .unwrap()
+            .dst_port(51000);
+        let (ip, transport) = process_ip_packet(&filter, &ipv4_tcp_packet())
+            .unwrap()
+            .expect("packet should match the filter");
+
+        let eth = EthernetHeader {
+            dst_mac: [0; 6],
+            src_mac: [1; 6],
+            ether_type: EtherType::Ipv4,
+        };
+        let mut out = Vec::new();
+        write_packet(&eth, &ip, &transport, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("10.0.0.1:443 → 10.0.0.2:51000"), "{text}");
+        assert!(text.contains("SYN") && text.contains("ACK"), "{text}");
+    }
+
+    #[test]
+    fn non_matching_packet_is_filtered_out() {
+        let filter = Filter::new().src_port(22);
+        assert!(
+            process_ip_packet(&filter, &ipv4_tcp_packet())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn truncated_ip_header_is_an_error() {
+        assert!(process_ip_packet(&Filter::new(), &ipv4_tcp_packet()[..19]).is_err());
+    }
+
+    #[test]
+    fn write_errors_are_propagated() {
+        struct Failing;
+        impl Write for Failing {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("disk full"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (ip, transport) = process_ip_packet(&Filter::new(), &ipv4_tcp_packet())
+            .unwrap()
+            .unwrap();
+        let eth = EthernetHeader {
+            dst_mac: [0; 6],
+            src_mac: [0; 6],
+            ether_type: EtherType::Ipv4,
+        };
+        assert!(write_packet(&eth, &ip, &transport, &mut Failing).is_err());
+    }
 }

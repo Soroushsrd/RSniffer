@@ -64,7 +64,8 @@ jobs:
         key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
         
     - name: Build
-      run: cargo build --target x86_64-pc-windows-msvc --release
+      # Only the libpcap sniffer builds on Windows; the eBPF/XDP crates are Linux-only.
+      run: cargo build -p rsniffer-pcap --target x86_64-pc-windows-msvc --release
       env:
         # Additional environment variables to help find the libraries
         RUSTFLAGS: "-L C:/npcap-sdk/Lib/x64"
@@ -80,7 +81,7 @@ jobs:
       uses: softprops/action-gh-release@v1
       with:
         files: |
-          target/x86_64-pc-windows-msvc/release/RSniffer.exe
+          target/x86_64-pc-windows-msvc/release/rsniffer-pcap.exe
         body: |
           ## RSniffer ${{ github.ref_name }}
           
@@ -89,7 +90,7 @@ jobs:
           ### Installation
           1. Download the executable below
           2. Install [Npcap](https://npcap.com/) on your Windows system
-          3. Run RSniffer.exe as Administrator
+          3. Run rsniffer-pcap.exe as Administrator
           
           ### Changes
           - Built from commit ${{ github.sha }}

@@ -1,4 +1,6 @@
-# rsniffer
+# rsniffer-xdp: eBPF/XDP packet sniffer
+
+This directory holds the eBPF version of RSniffer: `kernel/` (XDP program), `user/` (loader and ring-buffer reader, binary `rsniffer-xdp`) and `common/` (shared `#[repr(C)]` types). See the [top-level README](../README.md) for an overview.
 
 ## Prerequisites
 
@@ -11,10 +13,11 @@
 
 ## Build & Run
 
-Use `cargo build`, `cargo check`, etc. as normal. Run your program with:
+From the repository root (the eBPF crates are not in the workspace's default members):
 
 ```shell
-cargo run --release --config 'target."cfg(all())".runner="sudo -E"'
+cargo build -p rsniffer-xdp
+cargo run --release -p rsniffer-xdp --config 'target."cfg(all())".runner="sudo -E"' -- --iface eth0
 ```
 
 Cargo build scripts are used to automatically build the eBPF correctly and include it in the
@@ -25,11 +28,11 @@ program.
 Cross compilation should work on both Intel and Apple Silicon Macs.
 
 ```shell
-CC=${ARCH}-linux-musl-gcc cargo build --package rsniffer --release \
+CC=${ARCH}-linux-musl-gcc cargo build --package rsniffer-xdp --release \
   --target=${ARCH}-unknown-linux-musl \
   --config=target.${ARCH}-unknown-linux-musl.linker=\"${ARCH}-linux-musl-gcc\"
 ```
-The cross-compiled program `target/${ARCH}-unknown-linux-musl/release/rsniffer` can be
+The cross-compiled program `target/${ARCH}-unknown-linux-musl/release/rsniffer-xdp` can be
 copied to a Linux server or VM and run there.
 
 ## License
